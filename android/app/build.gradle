@@ -24,22 +24,22 @@ if (flutterVersionName == null) {
 
 android {
     namespace = "com.example.io_reabo"
-    compileSdk = 34
+    compileSdk = 34 
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11  // Updated from 1.8
-        targetCompatibility = JavaVersion.VERSION_11  // Updated from 1.8
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
     }
 
     kotlinOptions {
-        jvmTarget = '11'  // Updated from 1.8
+        jvmTarget = '11'
     }
 
     defaultConfig {
         applicationId = "com.example.io_reabo"
-        minSdk = flutter.minSdkVersion
-        targetSdk = 34
+        minSdk = 21  // Supprimé la duplication
+        targetSdk = 34  // Gardé à 34
         versionCode = flutterVersionCode.toInteger()
         versionName = flutterVersionName
     }

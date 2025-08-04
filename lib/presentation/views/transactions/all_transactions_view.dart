@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:io_reabo/models/transactionDto.dart';
 import 'package:io_reabo/presentation/resources/color_manager.dart';
 import 'package:io_reabo/presentation/resources/font_manager.dart';
+import 'package:share_plus/share_plus.dart';
 
 class AllTransactionsView extends StatefulWidget {
   final List<TransactionDto> allTransactions;
@@ -1400,56 +1401,111 @@ class _AllTransactionsViewState extends State<AllTransactionsView> {
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Détails de la transaction',
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Détails de la transaction',
+                          style: TextStyle(
+                            fontSize: FontSize.s18,
+                            fontWeight: FontWeightManager.bold,
+                            color: ColorManager.darkPrimary,
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            color: ColorManager.grey,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
+                    _buildDetailRow(
+                        'Référence', transaction.referenceNumber ?? 'N/A'),
+                    _buildDetailRow(
+                        'Décodeur', transaction.decoderNumber ?? 'N/A'),
+                    _buildDetailRow('Package',
+                        transaction.packageId?.toUpperCase() ?? 'N/A'),
+                    _buildDetailRow('Option linguistique',
+                        transaction.languageOptionId ?? 'N/A'),
+                    _buildDetailRow('Durée', transaction.durationId ?? 'N/A'),
+                    _buildDetailRow(
+                      'Montant',
+                      '${NumberFormat('#,##0', 'fr_FR').format(transaction.amountGnf ?? 0)} GNF',
+                    ),
+                    _buildDetailRow(
+                      'Date',
+                      transaction.transactionDate != null
+                          ? DateFormat('dd/MM/yyyy à HH:mm')
+                              .format(transaction.transactionDate!)
+                          : 'N/A',
+                    ),
+                    _buildDetailRow(
+                        'Statut', _getStatusText(transaction.status)),
+                    _buildDetailRow('Méthode de paiement',
+                        transaction.paymentMethod ?? 'N/A'),
+
+                    const SizedBox(height: 24),
+
+                    // NOUVEAU : Bouton de partage
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        // Créer le message du reçu
+                        final displayInfo = _getTransactionDisplay(transaction);
+                        final amount = transaction.amountGnf ?? 0;
+                        final isPositive = amount >= 0;
+                        final formattedAmount =
+                            NumberFormat('#,##0', 'fr_FR').format(amount.abs());
+                        final dateStr = transaction.transactionDate != null
+                            ? DateFormat('dd/MM/yyyy à HH:mm')
+                                .format(transaction.transactionDate!)
+                            : 'Date inconnue';
+
+                        final message = '''
+🧾 REÇU IO REABO
+
+💰 Montant: ${isPositive ? '+' : '-'}$formattedAmount GNF
+📦 Type: ${displayInfo['type']}
+📅 Date: $dateStr
+✅ Statut: ${_getStatusText(transaction.status)}
+${transaction.decoderNumber != null ? '📡 Décodeur: ${transaction.decoderNumber}' : ''}
+${transaction.referenceNumber != null ? '🔖 Référence: ${transaction.referenceNumber}' : ''}
+${transaction.packageId != null ? '📺 Package: ${transaction.packageId!.toUpperCase()}' : ''}
+
+Merci d'utiliser IO REABO! 🙏
+''';
+
+                        Share.share(message,
+                            subject: 'Reçu de transaction IO REABO');
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: ColorManager.primary,
+                        minimumSize: const Size(double.infinity, 50),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon:
+                          const Icon(Icons.share_rounded, color: Colors.white),
+                      label: Text(
+                        'Partager le reçu',
                         style: TextStyle(
-                          fontSize: FontSize.s18,
-                          fontWeight: FontWeightManager.bold,
-                          color: ColorManager.darkPrimary,
+                          color: Colors.white,
+                          fontSize: FontSize.s16,
+                          fontWeight: FontWeightManager.semiBold,
                         ),
                       ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: Icon(
-                          Icons.close_rounded,
-                          color: ColorManager.grey,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  _buildDetailRow(
-                      'Référence', transaction.referenceNumber ?? 'N/A'),
-                  _buildDetailRow(
-                      'Décodeur', transaction.decoderNumber ?? 'N/A'),
-                  _buildDetailRow(
-                      'Package', transaction.packageId?.toUpperCase() ?? 'N/A'),
-                  _buildDetailRow('Option linguistique',
-                      transaction.languageOptionId ?? 'N/A'),
-                  _buildDetailRow('Durée', transaction.durationId ?? 'N/A'),
-                  _buildDetailRow(
-                    'Montant',
-                    '${NumberFormat('#,##0', 'fr_FR').format(transaction.amountGnf ?? 0)} GNF',
-                  ),
-                  _buildDetailRow(
-                    'Date',
-                    transaction.transactionDate != null
-                        ? DateFormat('dd/MM/yyyy à HH:mm')
-                            .format(transaction.transactionDate!)
-                        : 'N/A',
-                  ),
-                  _buildDetailRow('Statut', _getStatusText(transaction.status)),
-                  _buildDetailRow('Méthode de paiement',
-                      transaction.paymentMethod ?? 'N/A'),
-                ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

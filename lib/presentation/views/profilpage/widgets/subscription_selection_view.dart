@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:io_reabo/models/language.option.dart';
 import 'package:io_reabo/models/package_dto.dart';
@@ -179,17 +181,226 @@ class _SubscriptionSelectionViewState extends State<SubscriptionSelectionView>
   }
 
   String _mapLanguageOptionToDatabase(String backendLanguageOption) {
-    // Convert display name to database ID
-    switch (backendLanguageOption.toUpperCase()) {
+    // Log pour debug
+    print('🔄 Mapping option: $backendLanguageOption');
+
+    String mappedValue;
+
+    // Normaliser l'entrée en majuscules pour la comparaison
+    final upperOption = backendLanguageOption.toUpperCase().trim();
+
+    switch (upperOption) {
       case 'CHARME':
-        return 'charme';
+        mappedValue = 'charme';
+        break;
+
       case 'ENGLISH PLUS':
-        return 'english_plus';
+      case 'ENGLISH':
+        mappedValue = 'english';
+        break;
+
       case 'SANS OPTION':
-        return 'sans_option';
+      case 'SANS_OPTION':
+        mappedValue = 'sans_option';
+        break;
+
+      case 'PVR':
+      case 'PVRDD': // Nom Canal+
+        mappedValue = 'pvr';
+        break;
+
+      case '2 ECRANS': // Avec espace (nom BD)
+      case '2ECRANS': // Sans espace
+      case '2ECDD': // Nom Canal+
+        mappedValue = '2ecrans';
+        break;
+
+      case 'NETFLIX 1 ECRAN':
+      case 'NETFLIX 1':
+      case 'NETFLIX1':
+      case 'NFX1SMDD': // Nom Canal+
+        mappedValue = 'netflix_1';
+        break;
+
+      case 'NETFLIX 2 ECRANS':
+      case 'NETFLIX 2':
+      case 'NETFLIX2':
+      case 'NFX2SMDD': // Nom Canal+
+      case 'NFX2SHDD': // Nom Canal+ pour TOUT CANAL+
+        mappedValue = 'netflix_2';
+        break;
+
+      case 'NETFLIX 4 ECRANS':
+      case 'NETFLIX 4':
+      case 'NETFLIX4':
+      case 'NFX4SMDD': // Nom Canal+
+      case 'NFX4SHDD': // Nom Canal+ pour TOUT CANAL+
+        mappedValue = 'netflix_4';
+        break;
+
       default:
-        return backendLanguageOption.toLowerCase().replaceAll(' ', '_');
+        // Par défaut: minuscules et remplacer espaces par underscore
+        mappedValue = backendLanguageOption
+            .toLowerCase()
+            .trim()
+            .replaceAll(' ', '_')
+            .replaceAll('+', '_plus');
+
+        // Log d'avertissement pour les options non reconnues
+        print(
+            '⚠️ Option non reconnue, mapping par défaut: $backendLanguageOption → $mappedValue');
+        break;
     }
+
+    print('✅ Option mappée: $backendLanguageOption → $mappedValue');
+    return mappedValue;
+  }
+
+  // Méthode pour valider qu'une option existe dans la BD
+  bool _isValidLanguageOption(String optionId) {
+    const validOptions = {
+      'english',
+      'sans_option',
+      'charme',
+      'pvr',
+      '2ecrans',
+      'netflix_1',
+      'netflix_2',
+      'netflix_4',
+    };
+
+    return validOptions.contains(optionId);
+  }
+
+// Méthode pour créer la requête de réabonnement
+  Map<String, String> createReabonnementRequest() {
+    // Déterminer l'option à envoyer
+    String optionToSend;
+    if (_selectedOption != null) {
+      // Si une option est sélectionnée, utiliser son nom d'affichage
+      optionToSend = _selectedOption!.name;
+    } else {
+      // Si aucune option n'est sélectionnée
+      optionToSend = "SANS OPTION"; // Utiliser le nom d'affichage, pas l'ID
+    }
+
+    // Créer la requête avec les noms affichés (pas les IDs)
+    final request = {
+      'numAbonne': widget.decoderNumber,
+      'offre': _selectedPackage?.displayName ?? '', // Ex: "EVASION"
+      'duree':
+          _selectedPeriod?.duration.replaceAll(' =', '') ?? '', // Ex: "1 mois"
+      'option': optionToSend,
+    };
+
+    // Validation avant envoi
+    final mappedOptionId = _mapLanguageOptionToDatabase(optionToSend);
+    if (!_isValidLanguageOption(mappedOptionId)) {
+      print(
+          '❌ ATTENTION: Option invalide détectée: $optionToSend → $mappedOptionId');
+    }
+
+    // Log pour debug
+    print('🚀 Requête de réabonnement:');
+    print('   - Numéro abonné: ${request['numAbonne']}');
+    print('   - Offre: ${request['offre']}');
+    print('   - Durée: ${request['duree']}');
+    print('   - Option: ${request['option']} → (BD: $mappedOptionId)');
+    print('   - JSON: ${jsonEncode(request)}');
+
+    return request;
+  }
+
+// Méthode de test complète
+  void _testAllMappings() {
+    print('\n🧪 TEST COMPLET DES MAPPINGS');
+    print('========================================\n');
+
+    // Test 1: Options de la BD
+    print('📋 Test des Options de la Base de Données:');
+    final dbOptions = {
+      'ENGLISH': 'english',
+      'ENGLISH PLUS': 'english', // Ancien nom → nouveau mapping
+      'SANS OPTION': 'sans_option',
+      'CHARME': 'charme',
+      'PVR': 'pvr',
+      '2 ECRANS': '2ecrans',
+      'NETFLIX 1 ECRAN': 'netflix_1',
+      'NETFLIX 2 ECRANS': 'netflix_2',
+      'NETFLIX 4 ECRANS': 'netflix_4',
+    };
+
+    dbOptions.forEach((display, expectedId) {
+      final mapped = _mapLanguageOptionToDatabase(display);
+      final isValid = _isValidLanguageOption(mapped);
+      final status = mapped == expectedId && isValid ? '✅' : '❌';
+      print('   $display → $mapped (attendu: $expectedId) $status');
+    });
+
+    // Test 2: Options Canal+
+    print('\n🔧 Test des Options Canal+ (noms alternatifs):');
+    final canalOptions = {
+      'CHR': 'charme',
+      'PVRDD': 'pvr',
+      '2ECDD': '2ecrans',
+      'NFX1SMDD': 'netflix_1',
+      'NFX2SMDD': 'netflix_2',
+      'NFX4SMDD': 'netflix_4',
+      'NFX2SHDD': 'netflix_2', // TOUT CANAL+
+      'NFX4SHDD': 'netflix_4', // TOUT CANAL+
+    };
+
+    canalOptions.forEach((canalName, expectedId) {
+      final mapped = _mapLanguageOptionToDatabase(canalName);
+      final status = mapped == expectedId ? '✅' : '❌';
+      print('   $canalName → $mapped (attendu: $expectedId) $status');
+    });
+
+    // Test 3: Exemples de requêtes complètes
+    print('\n📤 Exemples de Requêtes Complètes:');
+
+    final testCases = [
+      {
+        'decoder': '123456789',
+        'package': 'EVASION',
+        'duration': '1 mois',
+        'option': 'ENGLISH',
+        'expected_option_id': 'english'
+      },
+      {
+        'decoder': '987654321',
+        'package': 'ACCESS+',
+        'duration': '3 mois',
+        'option': 'CHARME',
+        'expected_option_id': 'charme'
+      },
+      {
+        'decoder': '555555555',
+        'package': 'TOUT CANAL+',
+        'duration': '1 mois',
+        'option': 'NETFLIX 2 ECRANS',
+        'expected_option_id': 'netflix_2'
+      },
+    ];
+
+    for (var i = 0; i < testCases.length; i++) {
+      final test = testCases[i];
+      print('\n   Exemple ${i + 1}:');
+      print('   Requête: ${jsonEncode({
+            'numAbonne': test['decoder'],
+            'offre': test['package'],
+            'duree': test['duration'],
+            'option': test['option'],
+          })}');
+
+      final mappedId = _mapLanguageOptionToDatabase(test['option'] as String);
+      print('   Option mappée: ${test['option']} → $mappedId');
+      print(
+          '   Validation: ${mappedId == test['expected_option_id'] ? '✅ Correct' : '❌ Incorrect'}');
+    }
+
+    print('\n========================================');
+    print('✅ Tests terminés!\n');
   }
 
   double _extractPrice(String priceString) {
@@ -951,9 +1162,10 @@ class _SubscriptionSelectionViewState extends State<SubscriptionSelectionView>
           ],
         ),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(8), // Reduced from 12 to 8
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min, // Added to minimize space usage
             children: [
               AnimatedSwitcher(
                 duration: const Duration(milliseconds: 200),
@@ -963,35 +1175,39 @@ class _SubscriptionSelectionViewState extends State<SubscriptionSelectionView>
                       : Icons.add_circle_outline_rounded,
                   color:
                       isSelected ? ColorManager.secondary : ColorManager.grey,
-                  size: 24,
+                  size: 20, // Reduced from 24 to 20
                   key: ValueKey(isSelected),
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                option.name,
-                style: TextStyle(
-                  color: isSelected
-                      ? ColorManager.secondary
-                      : ColorManager.darkPrimary,
-                  fontSize: FontSize.s13,
-                  fontWeight: isSelected
-                      ? FontWeightManager.semiBold
-                      : FontWeightManager.medium,
-                  fontFamily: FontConstants.fontFamily,
+              const SizedBox(height: 4), // Reduced from 8 to 4
+              Flexible(
+                // Added Flexible to prevent text overflow
+                child: Text(
+                  option.name,
+                  style: TextStyle(
+                    color: isSelected
+                        ? ColorManager.secondary
+                        : ColorManager.darkPrimary,
+                    fontSize: FontSize.s12, // Reduced from s13
+                    fontWeight: isSelected
+                        ? FontWeightManager.semiBold
+                        : FontWeightManager.medium,
+                    fontFamily: FontConstants.fontFamily,
+                  ),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: 2), // Reduced from 4 to 2
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 6, vertical: 1), // Reduced padding
                 decoration: BoxDecoration(
                   color: isSelected
                       ? ColorManager.secondary.withValues(alpha: 0.1)
                       : ColorManager.lightBlue,
-                  borderRadius: BorderRadius.circular(8),
+                  borderRadius: BorderRadius.circular(6), // Reduced from 8
                 ),
                 child: Text(
                   option.price,
@@ -999,7 +1215,7 @@ class _SubscriptionSelectionViewState extends State<SubscriptionSelectionView>
                     color: isSelected
                         ? ColorManager.secondary
                         : ColorManager.darkGrey,
-                    fontSize: FontSize.s11,
+                    fontSize: FontSize.s10, // Reduced from s11
                     fontWeight: FontWeightManager.semiBold,
                     fontFamily: FontConstants.fontFamily,
                   ),

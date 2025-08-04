@@ -10,10 +10,11 @@ import 'package:io_reabo/models/sMSVerificationData_model.dart';
 import 'package:io_reabo/models/smsResult.dart';
 import 'package:io_reabo/models/user_model.dart';
 import 'package:io_reabo/providers/auth_provider.dart';
+import 'package:io_reabo/service/device_info_service.dart';
 
 class SMSAuthProvider with ChangeNotifier {
-  final String hostName = '10.0.2.2:8080';
-  //final String hostName = '79.137.36.125:8089';
+  //final String hostName = '10.0.2.2:8080';
+  final String hostName = '79.137.36.125:8089';
 
   bool isLoading = false;
   final FlutterSecureStorage storage = const FlutterSecureStorage();
@@ -73,64 +74,41 @@ class SMSAuthProvider with ChangeNotifier {
   }
 
   // 3. Améliorer syncWithAuthProvider
-  // ✅ Méthode syncWithAuthProvider améliorée et stable
   Future<void> syncWithAuthProvider() async {
     if (_authProvider == null) {
-      print('❌ AuthProvider non disponible pour synchronisation');
+      print('❌ AuthProvider non disponible');
       return;
     }
 
     if (!isLogged || token.isEmpty || refreshToken.isEmpty) {
       print('❌ SMSAuthProvider pas connecté - sync impossible');
-      print('   - isLogged: $isLogged');
-      print('   - token présent: ${token.isNotEmpty}');
-      print('   - refreshToken présent: ${refreshToken.isNotEmpty}');
       return;
     }
 
     try {
-      print('🔄 Début synchronisation SMSAuthProvider -> AuthProvider');
+      print('🔄 Synchronisation SMSAuthProvider -> AuthProvider');
 
-      // ✅ IMPORTANT : Éviter les boucles de notifications
-      final bool wasAuthProviderLogged = _authProvider!.isLogged;
+      // Sauvegarder d'abord les tokens dans le storage
+      await storage.write(key: 'token', value: token);
+      await storage.write(key: 'refreshToken', value: refreshToken);
+      await storage.write(key: AuthProvider.ACCESS_TOKEN_KEY, value: token);
+      await storage.write(
+          key: AuthProvider.REFRESH_TOKEN_KEY, value: refreshToken);
 
-      // Copier les données d'authentification
+      // Puis synchroniser avec AuthProvider
       _authProvider!.token = token;
       _authProvider!.refreshToken = refreshToken;
       _authProvider!.isLogged = true;
 
-      // ✅ Ne notifier QUE si l'état a changé
-      if (!wasAuthProviderLogged) {
-        print('📢 Notification AuthProvider du changement d\'état');
-        _authProvider!.notifyListeners();
-      }
+      // Réinitialiser les timers de AuthProvider
+      _authProvider!.initTimers();
 
-      // ✅ Initialiser les timers SEULEMENT si AuthProvider n'était pas connecté
-      if (!wasAuthProviderLogged) {
-        print('⏰ Initialisation des timers AuthProvider');
-        try {
-          // Accès direct aux méthodes privées via réflexion n'est pas recommandé
-          // Au lieu de cela, on va recréer la logique nécessaire
+      // Notifier une seule fois
+      _authProvider!.notifyListeners();
 
-          // Si AuthProvider a une méthode publique pour initialiser les timers, l'utiliser
-          // Sinon, on laisse AuthProvider s'auto-initialiser via ses mécanismes internes
-
-          print('✅ AuthProvider synchronisé et prêt');
-        } catch (e) {
-          print('⚠️ Erreur initialisation timers AuthProvider: $e');
-          // Ce n'est pas critique, AuthProvider peut fonctionner sans
-        }
-      }
-
-      print('✅ Synchronisation terminée avec succès');
-      print('📊 États après sync:');
-      print('   - AuthProvider.isLogged: ${_authProvider!.isLogged}');
-      print(
-          '   - AuthProvider.token présent: ${_authProvider!.token.isNotEmpty}');
-      print('   - SMSAuthProvider.isLogged: $isLogged');
+      print('✅ Synchronisation terminée');
     } catch (e) {
       print('❌ Erreur synchronisation: $e');
-      // Ne pas relancer l'erreur pour éviter de casser le flow
     }
   }
 
@@ -339,6 +317,7 @@ class SMSAuthProvider with ChangeNotifier {
 
       if (_authProvider != null) {
         print('   - AuthProvider.isLogged: ${_authProvider!.isLogged}');
+        await syncTokensWithAuthProvider();
       }
 
       // 2. Effectuer la connexion
@@ -464,64 +443,48 @@ class SMSAuthProvider with ChangeNotifier {
     try {
       final phoneForBackend = _normalizeForBackend(phoneNumber);
 
-      print('🔐 Login SMS avec: $phoneForBackend (format backend)');
+      // Récupérer les infos device
+      final deviceInfo = await DeviceInfoService.getDeviceInfo();
+
+      print('🔐 Login SMS avec: $phoneForBackend');
+      print(
+          '📱 Device: ${deviceInfo['deviceModel']} - ${deviceInfo['platform']}');
 
       http.Response response = await http.post(
         Uri.http(hostName, '/securecanal/sms-login'),
         headers: {'Content-type': 'application/json'},
         body: json.encode({
           'phoneNumber': phoneForBackend,
+          'deviceId': deviceInfo['deviceId'],
+          'deviceModel': deviceInfo['deviceModel'],
+          'platform': deviceInfo['platform'],
+          'appVersion': deviceInfo['appVersion'],
           'timestamp': DateTime.now().millisecondsSinceEpoch,
-          'platform': Platform.isAndroid ? 'android' : 'ios',
         }),
       );
 
-      print('📡 Response Status Code: ${response.statusCode}');
-      print('📡 Response Body: ${response.body}');
+      print('📡 Response Status: ${response.statusCode}');
 
       final Map<String, dynamic> body = json.decode(response.body);
 
-      print('📊 Body statusCode: ${body['statusCode']}');
-      print('📊 Body status: ${body['status']}');
-      print('📊 Body message: ${body['message']}');
+      if (response.statusCode == 200 && body['statusCode'] == 200) {
+        final data = body['data'];
 
-      // Condition plus flexible pour gérer différents formats de réponse
-      bool isSuccess = false;
-
-      if (response.statusCode == 200) {
-        // Vérifier plusieurs variantes possibles
-        if (body['statusCode'] == 200 ||
-            body['status'] == 'OK' ||
-            body['success'] == true ||
-            (body['data'] != null && body['data']['user'] != null)) {
-          isSuccess = true;
-        }
-      }
-
-      if (isSuccess && body['data'] != null) {
-        final Map<String, dynamic> data = body['data'];
-
-        if (data['user'] == null) {
-          print('❌ Données utilisateur manquantes dans data');
+        if (data == null || data['user'] == null) {
+          print('❌ Données utilisateur manquantes');
           return null;
         }
-
-        print('👤 Données utilisateur trouvées: ${data['user']}');
 
         final User user = User.fromJson(data['user']);
 
-        // Vérifier que les tokens sont présents
-        final accessToken = data['access_token'];
-        final refreshTokenValue = data['refresh_token'];
+        // Récupérer les tokens
+        token = data['access_token'] ?? '';
+        refreshToken = data['refresh_token'] ?? '';
 
-        if (accessToken == null || refreshTokenValue == null) {
-          print(
-              '❌ Tokens manquants - access_token: $accessToken, refresh_token: $refreshTokenValue');
+        if (token.isEmpty || refreshToken.isEmpty) {
+          print('❌ Tokens manquants');
           return null;
         }
-
-        token = accessToken;
-        refreshToken = refreshTokenValue;
 
         // Sauvegarder toutes les données
         await storage.write(key: 'token', value: token);
@@ -530,10 +493,14 @@ class SMSAuthProvider with ChangeNotifier {
         await storage.write(key: 'firstName', value: user.firstName ?? '');
         await storage.write(key: 'lastName', value: user.lastName ?? '');
         await storage.write(key: 'phone', value: phoneNumber);
-        await storage.write(key: 'current_phone', value: phoneNumber);
         await storage.write(key: LAST_LOGIN_METHOD_KEY, value: 'sms');
+
+        // Sauvegarder le device fingerprint
+        final fingerprint = _createDeviceFingerprint(deviceInfo);
+        await storage.write(key: 'device_fingerprint', value: fingerprint);
         await _saveDeviceId();
 
+        // Nettoyer les vérifications
         await _cleanupVerification(phoneNumber);
 
         isLogged = true;
@@ -544,14 +511,27 @@ class SMSAuthProvider with ChangeNotifier {
             '✅ Connexion SMS réussie pour: ${user.firstName} ${user.lastName}');
         return user;
       } else {
-        print('❌ Échec connexion SMS - StatusCode: ${response.statusCode}');
-        print('❌ Body: ${body}');
+        print('❌ Échec connexion SMS');
         return null;
       }
     } catch (e, stackTrace) {
       print('❌ Erreur connexion SMS: $e');
       print('📍 Stack trace: $stackTrace');
       return null;
+    }
+  }
+
+// 3. Ajouter la méthode pour créer un fingerprint devi
+  String _createDeviceFingerprint(Map<String, String> deviceInfo) {
+    final dataToHash =
+        '${deviceInfo['deviceId']}_${deviceInfo['platform']}_${deviceInfo['deviceModel']}';
+
+    try {
+      final bytes = utf8.encode(dataToHash);
+      final digest = sha256.convert(bytes);
+      return base64.encode(digest.bytes);
+    } catch (e) {
+      return dataToHash;
     }
   }
 
@@ -1085,5 +1065,14 @@ class SMSAuthProvider with ChangeNotifier {
       print('Backend connection test failed: $e');
       return false;
     }
+  }
+
+  Future<void> syncTokensWithAuthProvider() async {
+    if (_authProvider == null) return;
+
+    _authProvider!.token = token;
+    _authProvider!.refreshToken = refreshToken;
+    _authProvider!.isLogged = isLogged;
+    _authProvider!.notifyListeners();
   }
 }

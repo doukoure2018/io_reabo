@@ -1,4 +1,4 @@
-// splash_view.dart - Version corrigée
+// splash_view.dart - Version optimisée pour la logique SMS obligatoire
 
 import 'package:flutter/material.dart';
 import 'package:io_reabo/presentation/resources/color_manager.dart';
@@ -63,6 +63,43 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
     Future.delayed(const Duration(milliseconds: 3000), () {
       _handleRedirection();
     });
+
+    _checkAuthAndNavigate();
+  }
+
+  Future<void> _checkAuthAndNavigate() async {
+    // Attendre un peu pour l'animation du splash
+    await Future.delayed(const Duration(seconds: 2));
+
+    if (!mounted) return;
+
+    final authProvider = context.read<AuthProvider>();
+    final smsAuthProvider = context.read<SMSAuthProvider>();
+
+    // Vérifier l'état de connexion
+    bool isAuthenticated = authProvider.isLogged || smsAuthProvider.isLogged;
+
+    if (isAuthenticated) {
+      // Vérifier que la session est toujours valide
+      bool hasValidSession = await authProvider.hasMobileSession();
+
+      if (hasValidSession) {
+        // Naviguer vers la page d'accueil
+        if (mounted) {
+          Navigator.pushReplacementNamed(context, HomeView.routeName);
+        }
+      } else {
+        // Session expirée, retour à la connexion
+        if (mounted) {
+          Navigator.pushReplacementNamed(context, FirstScreenView.routeName);
+        }
+      }
+    } else {
+      // Pas connecté, aller à la page de première connexion
+      if (mounted) {
+        Navigator.pushReplacementNamed(context, FirstScreenView.routeName);
+      }
+    }
   }
 
   Future<void> _handleRedirection() async {
@@ -76,74 +113,45 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
           Provider.of<SMSAuthProvider>(context, listen: false);
       final prefs = await SharedPreferences.getInstance();
 
-      // Attendre l'initialisation des providers
+      // Attendre l'initialisation des providers (max 2 secondes)
       await _waitForProvidersInit(authProvider, smsAuthProvider);
 
-      // 1. CAS 1: Utilisateur déjà connecté avec session valide
+      // 1️⃣ Utilisateur connecté avec session valide
       if (authProvider.isLogged || smsAuthProvider.isLogged) {
-        print('✅ Utilisateur connecté - Redirection vers HomeView');
-        if (mounted) {
-          Navigator.pushReplacementNamed(context, HomeView.routeName);
-        }
-        return;
-      }
+        print('✅ Utilisateur connecté - Vérification session mobile...');
 
-      // 2. CAS 2: Vérifier si on a des données utilisateur stockées
-      final storedPhone = await authProvider.storage.read(key: 'phone') ??
-          await authProvider.storage.read(key: 'current_phone');
-      final hasSeenApp = prefs.getBool('has_seen_app') ?? false;
-      final lastLoginMethod =
-          await authProvider.storage.read(key: 'last_login_method');
+        // Vérifier que la session mobile est toujours valide
+        final hasValidSession = await authProvider.hasMobileSession();
 
-      print('📱 Données trouvées:');
-      print('  - Phone stocké: ${storedPhone != null}');
-      print('  - A déjà utilisé l\'app: $hasSeenApp');
-      print('  - Dernière méthode: $lastLoginMethod');
+        if (hasValidSession) {
+          print('✅ Session mobile valide - Redirection HomeView');
 
-      // 3. CAS 3: Utilisateur avec numéro stocké (a déjà utilisé l'app)
-      if (storedPhone != null) {
-        print('📱 Numéro trouvé - Tentative de reconnexion automatique...');
+          // Mettre à jour UserProvider
+          try {
+            final userProvider =
+                Provider.of<UserProvider>(context, listen: false);
+            await userProvider.fetchCurrentUser();
+          } catch (e) {
+            print('⚠️ Erreur UserProvider: $e');
+          }
 
-        // Essayer la reconnexion automatique
-        final reconnectResult =
-            await _attemptAutoReconnect(authProvider, storedPhone);
-
-        if (reconnectResult['success'] == true) {
-          // Reconnexion réussie
-          print('✅ Reconnexion automatique réussie');
           if (mounted) {
             Navigator.pushReplacementNamed(context, HomeView.routeName);
           }
           return;
-        } else if (reconnectResult['requiresSmsVerification'] == true) {
-          // Session expirée, besoin de SMS
-          print('📱 Session expirée - Redirection vers connexion classique');
-
-          // Sauvegarder le numéro pour pré-remplir
-          await authProvider.storage
-              .write(key: 'pending_phone_verification', value: storedPhone);
-
-          // Aller directement à l'écran de connexion classique
-          if (mounted) {
-            Navigator.pushReplacementNamed(context, SigninView.routeName);
-          }
-          return;
+        } else {
+          print('⏰ Session mobile expirée - Déconnexion');
+          await authProvider.signout();
+          await smsAuthProvider.signout();
         }
-
-        // Si échec mais on a un numéro, aller à SigninView
-        print('📱 Redirection vers connexion avec numéro pré-rempli');
-        if (mounted) {
-          Navigator.pushReplacementNamed(context, SigninView.routeName);
-        }
-        return;
       }
 
-      // 4. CAS 4: Vérifier si c'est vraiment la première utilisation
-      if (!hasSeenApp) {
-        print('🆕 Première utilisation - Affichage FirstScreen');
+      // 2️⃣ Vérifier si première utilisation
+      final hasUsedApp = prefs.getBool('has_used_app') ?? false;
 
-        // Marquer comme vu
-        await prefs.setBool('has_seen_app', true);
+      if (!hasUsedApp) {
+        print('🆕 Première utilisation - Affichage FirstScreen');
+        await prefs.setBool('has_used_app', true);
 
         if (mounted) {
           Navigator.pushReplacementNamed(context, FirstScreenView.routeName);
@@ -151,24 +159,67 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
         return;
       }
 
-      // 5. CAS 5: Utilisateur a déjà vu l'app mais pas de données
-      print('🔄 Utilisateur connu sans données - Redirection vers connexion');
+      // 3️⃣ Utilisateur connu - Vérifier s'il a un numéro stocké
+      final storedPhone = await authProvider.storage.read(key: 'phone') ??
+          await authProvider.storage.read(key: 'current_phone');
 
-      // Décider selon la dernière méthode utilisée
-      if (lastLoginMethod == 'sms' || lastLoginMethod == 'mobile_session') {
-        // Préférence SMS
+      if (storedPhone != null && storedPhone.isNotEmpty) {
+        print('📱 Utilisateur connu: $storedPhone');
+
+        // Vérifier l'état de la session
+        final sessionInfo = await authProvider.getMobileSessionInfo();
+
+        if (sessionInfo != null && sessionInfo['active'] == true) {
+          print(
+              '📅 Session active - ${sessionInfo['daysRemaining']} jours restants');
+
+          // Tentative de reconnexion automatique
+          final reconnectResult =
+              await authProvider.signinWithMobileSession(storedPhone);
+
+          if (reconnectResult['success'] == true) {
+            print('✅ Reconnexion automatique réussie');
+
+            // Mettre à jour UserProvider
+            try {
+              final userProvider =
+                  Provider.of<UserProvider>(context, listen: false);
+              await userProvider.fetchCurrentUser();
+            } catch (e) {
+              print('⚠️ Erreur UserProvider: $e');
+            }
+
+            if (mounted) {
+              Navigator.pushReplacementNamed(context, HomeView.routeName);
+            }
+            return;
+          }
+        }
+
+        // Session expirée ou échec reconnexion = SMS obligatoire
+        print('🔄 Redirection vers vérification SMS');
+
+        // Sauvegarder le numéro pour pré-remplir
+        await authProvider.storage
+            .write(key: 'pending_phone_verification', value: storedPhone);
+
         if (mounted) {
           Navigator.pushReplacementNamed(context, SMSSigninView.routeName);
         }
-      } else {
-        // Par défaut, connexion classique
-        if (mounted) {
-          Navigator.pushReplacementNamed(context, SigninView.routeName);
-        }
+        return;
       }
-    } catch (e) {
-      print('❌ Erreur lors de la redirection: $e');
-      // En cas d'erreur, aller vers SigninView par défaut
+
+      // 4️⃣ Aucune donnée utilisateur - Afficher SigninView
+      print('❓ Aucune donnée utilisateur - Redirection SigninView');
+
+      if (mounted) {
+        Navigator.pushReplacementNamed(context, SigninView.routeName);
+      }
+    } catch (e, stackTrace) {
+      print('❌ Erreur redirection: $e');
+      print('📍 Stack: $stackTrace');
+
+      // En cas d'erreur, aller vers SigninView
       if (mounted) {
         Navigator.pushReplacementNamed(context, SigninView.routeName);
       }
@@ -179,34 +230,58 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
       AuthProvider authProvider, SMSAuthProvider smsAuthProvider) async {
     // Attendre max 2 secondes pour l'initialisation
     int attempts = 0;
-    while (attempts < 20) {
+    const maxAttempts = 20;
+    const delayMs = 100;
+
+    print('⏳ Attente initialisation des providers...');
+
+    while (attempts < maxAttempts) {
+      // Vérifier si l'un des providers est connecté
       if (authProvider.isLogged || smsAuthProvider.isLogged) {
+        print('✅ Provider initialisé après ${attempts * delayMs}ms');
         break;
       }
-      await Future.delayed(const Duration(milliseconds: 100));
+
+      await Future.delayed(const Duration(milliseconds: delayMs));
       attempts++;
+    }
+
+    if (attempts >= maxAttempts) {
+      print(
+          '⚠️ Timeout initialisation providers après ${maxAttempts * delayMs}ms');
     }
   }
 
   Future<Map<String, dynamic>> _attemptAutoReconnect(
       AuthProvider authProvider, String storedPhone) async {
     try {
+      print('🔄 Tentative de reconnexion automatique pour: $storedPhone');
+
       // Vérifier d'abord si on a une session mobile valide localement
       final hasValidSession = await authProvider.hasMobileSession();
 
       if (!hasValidSession) {
         print('❌ Pas de session mobile valide localement');
-        return {'success': false, 'requiresSmsVerification': true};
+        return {
+          'success': false,
+          'requiresSmsVerification': true,
+          'reason': 'Session mobile expirée'
+        };
       }
 
-      // Tenter la connexion
+      print('✅ Session mobile valide détectée - Tentative de connexion...');
+
+      // Tenter la connexion avec session mobile
       final response = await authProvider.signinWithMobileSession(storedPhone);
 
       if (response['success'] == true) {
-        // Synchroniser les providers
+        print('✅ Connexion avec session mobile réussie');
+
+        // Synchroniser les providers si nécessaire
         final smsAuthProvider =
             Provider.of<SMSAuthProvider>(context, listen: false);
         if (!smsAuthProvider.isLogged && authProvider.isLogged) {
+          print('🔄 Synchronisation SMSAuthProvider...');
           await smsAuthProvider.syncWithAuthProvider();
         }
 
@@ -215,17 +290,23 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
           final userProvider =
               Provider.of<UserProvider>(context, listen: false);
           await userProvider.fetchCurrentUser();
+          print('✅ UserProvider mis à jour');
         } catch (e) {
-          print('⚠️ Erreur UserProvider: $e');
+          print('⚠️ Erreur UserProvider (non bloquante): $e');
         }
 
         return {'success': true};
       }
 
+      print('❌ Échec connexion: ${response['message']}');
       return response;
     } catch (e) {
-      print('❌ Erreur reconnexion: $e');
-      return {'success': false, 'error': e.toString()};
+      print('❌ Erreur reconnexion automatique: $e');
+      return {
+        'success': false,
+        'error': e.toString(),
+        'requiresSmsVerification': true
+      };
     }
   }
 
@@ -239,7 +320,6 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    // Le build reste identique...
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       home: Scaffold(
@@ -314,7 +394,7 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
 
                 const SizedBox(height: 10),
 
-                // Info version
+                // Info version et sécurité
                 Opacity(
                   opacity: 0.7,
                   child: Column(
@@ -331,13 +411,32 @@ class _SplashViewState extends State<SplashView> with TickerProviderStateMixin {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
-                            Icons.lock,
+                            Icons.shield_outlined,
                             color: ColorManager.white.withOpacity(0.7),
                             size: 12,
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            "Session Mobile Sécurisée",
+                            "Authentification SMS Obligatoire",
+                            style: getRegularStyle(
+                              color: ColorManager.white.withOpacity(0.7),
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.timer_outlined,
+                            color: ColorManager.white.withOpacity(0.7),
+                            size: 12,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            "Session 10 jours",
                             style: getRegularStyle(
                               color: ColorManager.white.withOpacity(0.7),
                               fontSize: 10,

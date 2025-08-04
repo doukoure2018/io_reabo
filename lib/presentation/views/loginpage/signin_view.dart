@@ -123,7 +123,7 @@ class _SigninViewState extends State<SigninView> {
 
       print('🔍 Tentative de connexion pour: $contact');
 
-      // Appeler signinWithMobileSession qui vérifie la session
+      // TOUJOURS tenter la connexion avec vérification de session mobile
       final response = await authProvider.signinWithMobileSession(contact);
 
       print('📱 Réponse reçue: $response');
@@ -133,66 +133,77 @@ class _SigninViewState extends State<SigninView> {
         print('✅ Connexion réussie - Navigation vers HomeView');
 
         // Mettre à jour UserProvider
-        try {
-          final userProvider =
-              Provider.of<UserProvider>(context, listen: false);
-          await userProvider.fetchCurrentUser();
-        } catch (e) {
-          print('⚠️ Erreur UserProvider (non bloquante): $e');
-        }
+        final userProvider = Provider.of<UserProvider>(context, listen: false);
+        await userProvider.fetchCurrentUser();
 
-        // Navigation vers l'écran principal
         if (mounted) {
           Navigator.pushReplacementNamed(context, HomeView.routeName);
         }
       } else if (response['requiresSmsVerification'] == true) {
-        // Session expirée ou première connexion - Vérification SMS requise
-        print('⚠️ Vérification SMS requise pour: $contact');
+        // Session expirée OU nouvel appareil = SMS OBLIGATOIRE
+        print('⚠️ Vérification SMS requise: ${response['verificationReason']}');
 
         if (mounted) {
-          // Sauvegarder le numéro pour pré-remplir dans SMSSigninView
+          // Sauvegarder le numéro pour pré-remplir
           await authProvider.storage.write(
             key: 'pending_phone_verification',
             value: contact,
           );
 
-          // Afficher un message informatif
-          // ignore: use_build_context_synchronously
+          // Message informatif selon la raison
+          String message = '';
+          IconData icon = Icons.security;
+          Color color = ColorManager.secondary;
+
+          switch (response['verificationReason']) {
+            case 'new_device':
+              message =
+                  'Nouvel appareil détecté - Vérification SMS requise pour votre sécurité';
+              icon = Icons.phone_android;
+              color = Colors.orange;
+              break;
+            case 'session_expired':
+              message = 'Session expirée - Vérification SMS requise';
+              icon = Icons.timer_off;
+              color = ColorManager.error;
+              break;
+            default:
+              message = 'Vérification SMS requise pour continuer';
+          }
+
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Row(
                 children: [
-                  const Icon(Icons.security, color: Colors.white),
+                  Icon(icon, color: Colors.white),
                   const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      response['message'] ??
-                          'Vérification SMS requise pour continuer',
-                    ),
-                  ),
+                  Expanded(child: Text(message)),
                 ],
               ),
-              backgroundColor: ColorManager.secondary,
+              backgroundColor: color,
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
-              duration: const Duration(seconds: 3),
+              duration: const Duration(seconds: 4),
             ),
           );
+
+          // Rediriger vers SMS
           Navigator.pushNamed(context, SMSSigninView.routeName);
         }
       } else {
+        // Erreur (numéro non enregistré ou autre)
         setState(() {
-          _errorMessage = response['message'] ?? "Échec de la connexion.";
+          _errorMessage =
+              response['message'] ?? "Numéro non enregistré dans le système";
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _errorMessage = "Une erreur s'est produite. Veuillez réessayer.";
-        });
-      }
+      print('❌ Erreur: $e');
+      setState(() {
+        _errorMessage = "Une erreur s'est produite. Veuillez réessayer.";
+      });
     } finally {
       if (mounted) {
         setState(() {

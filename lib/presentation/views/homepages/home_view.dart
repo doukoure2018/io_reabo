@@ -5,13 +5,19 @@ import 'package:io_reabo/exceptions/session_expired_exception.dart';
 import 'package:io_reabo/models/transactionDto.dart';
 import 'package:io_reabo/presentation/resources/color_manager.dart';
 import 'package:io_reabo/presentation/resources/font_manager.dart';
+import 'package:io_reabo/presentation/views/creditpages/credit_histo_view.dart';
+import 'package:io_reabo/presentation/views/firstScreen/first_screen.dart';
 import 'package:io_reabo/presentation/views/profilpage/widgets/decodeur_input_view.dart';
 import 'package:io_reabo/presentation/views/loginpage/signin_view.dart';
+import 'package:io_reabo/presentation/views/transactions/transaction_receipt_view.dart';
 import 'package:io_reabo/presentation/views/widgets/session_wrapper.dart';
 import 'package:io_reabo/presentation/views/transactions/all_transactions_view.dart';
 import 'package:io_reabo/providers/auth_provider.dart';
+import 'package:io_reabo/providers/user_provider.dart';
 import 'package:io_reabo/service/bio_authentication_service.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class HomeView extends StatefulWidget {
   static const String routeName = '/home';
@@ -34,11 +40,71 @@ class _HomeViewState extends State<HomeView> {
   bool _isLoadingTransactions = true;
   String? _transactionsError;
 
+  bool _isCreditVisible = false;
+  bool _isLoadingCreditVisibility = true;
+
   @override
   void initState() {
     super.initState();
     _initializeBiometricState();
+    _loadCreditVisibilityPreference();
     _loadTransactions();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _setupAuthListener();
+    });
+  }
+
+  void _setupAuthListener() {
+    final authProvider = context.read<AuthProvider>();
+
+    authProvider.addListener(() {
+      if (!authProvider.isLogged && mounted) {
+        // Si déconnecté, retourner à la page de connexion
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          FirstScreenView.routeName,
+          (route) => false,
+        );
+      }
+    });
+  }
+
+  Future<void> _loadCreditVisibilityPreference() async {
+    try {
+      final authProvider = context.read<AuthProvider>();
+      final visibility = await authProvider.storage.read(
+        key: 'credit_visibility',
+      );
+
+      setState(() {
+        // Si c'est la première fois (visibility == null), le crédit est caché
+        _isCreditVisible = visibility == 'true';
+        _isLoadingCreditVisibility = false;
+      });
+    } catch (e) {
+      setState(() {
+        _isCreditVisible = false;
+        _isLoadingCreditVisibility = false;
+      });
+    }
+  }
+
+  // Basculer la visibilité et sauvegarder la préférence
+  Future<void> _toggleCreditVisibility() async {
+    setState(() {
+      _isCreditVisible = !_isCreditVisible;
+    });
+
+    try {
+      final authProvider = context.read<AuthProvider>();
+      await authProvider.storage.write(
+        key: 'credit_visibility',
+        value: _isCreditVisible.toString(),
+      );
+    } catch (e) {
+      print('Erreur sauvegarde préférence visibilité: $e');
+    }
   }
 
   Future<void> _loadTransactions() async {
@@ -152,11 +218,7 @@ class _HomeViewState extends State<HomeView> {
       }
     }
 
-    return {
-      'type': type,
-      'icon': icon,
-      'gradient': gradient,
-    };
+    return {'type': type, 'icon': icon, 'gradient': gradient};
   }
 
   // Méthode pour obtenir la couleur du statut
@@ -272,7 +334,8 @@ class _HomeViewState extends State<HomeView> {
 
         if (contact == null) {
           _showErrorMessage(
-              'Impossible de récupérer vos informations de contact');
+            'Impossible de récupérer vos informations de contact',
+          );
           return;
         }
 
@@ -286,7 +349,8 @@ class _HomeViewState extends State<HomeView> {
           HapticFeedback.heavyImpact();
         } else {
           _showErrorMessage(
-              'Échec de l\'activation de l\'authentification biométrique');
+            'Échec de l\'activation de l\'authentification biométrique',
+          );
         }
       } else {
         await _biometricService.disableBiometricAuth();
@@ -306,6 +370,304 @@ class _HomeViewState extends State<HomeView> {
         });
       }
     }
+  }
+
+  void _showTransactionReceipt(TransactionDto transaction) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => DraggableScrollableSheet(
+        initialChildSize: 0.9,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        builder: (context, scrollController) =>
+            TransactionReceiptView(transaction: transaction),
+      ),
+    );
+  }
+
+  // Alternative: Navigation complète vers une nouvelle page
+  void _showTransactionReceiptFullScreen(TransactionDto transaction) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => TransactionReceiptView(transaction: transaction),
+      ),
+    );
+  }
+
+  void _showSimpleTransactionReceipt(TransactionDto transaction) {
+    final displayInfo = _getTransactionDisplay(transaction);
+    final amount = transaction.amountGnf ?? 0;
+    final isPositive = amount >= 0;
+    final formattedAmount = NumberFormat('#,##0', 'fr_FR').format(amount.abs());
+    final dateStr = transaction.transactionDate != null
+        ? DateFormat('dd/MM/yyyy à HH:mm').format(transaction.transactionDate!)
+        : 'Date inconnue';
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        height: MediaQuery.of(context).size.height * 0.8,
+        decoration: BoxDecoration(
+          color: ColorManager.white,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+          ),
+        ),
+        child: Column(
+          children: [
+            // Barre de fermeture
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: ColorManager.grey.withValues(alpha: 0.3),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+
+            // En-tête
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Reçu de transaction',
+                    style: TextStyle(
+                      fontSize: FontSize.s20,
+                      fontWeight: FontWeightManager.bold,
+                      color: ColorManager.darkPrimary,
+                    ),
+                  ),
+                  IconButton(
+                    icon: Icon(
+                      Icons.share_rounded,
+                      color: ColorManager.primary,
+                    ),
+                    onPressed: () async {
+                      // Partage simple du texte
+                      final message = '''
+Reçu IO REABO
+
+${displayInfo['type']}
+Montant: ${isPositive ? '+' : '-'}$formattedAmount GNF
+Date: $dateStr
+Statut: ${_getStatusText(transaction.status)}
+${transaction.decoderNumber != null ? 'Décodeur: ${transaction.decoderNumber}' : ''}
+
+Merci d'utiliser IO REABO!
+''';
+
+                      await Share.share(
+                        message,
+                        subject: 'Reçu de transaction IO REABO',
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+
+            // Corps du reçu
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  children: [
+                    // Logo et type
+                    Container(
+                      width: 80,
+                      height: 80,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: displayInfo['gradient'] as List<Color>,
+                        ),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        displayInfo['icon'] as IconData,
+                        color: ColorManager.white,
+                        size: 40,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      displayInfo['type'] as String,
+                      style: TextStyle(
+                        fontSize: FontSize.s18,
+                        fontWeight: FontWeightManager.semiBold,
+                        color: ColorManager.darkPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+
+                    // Montant
+                    Text(
+                      '${isPositive ? '+' : '-'}$formattedAmount',
+                      style: TextStyle(
+                        fontSize: 36,
+                        fontWeight: FontWeightManager.bold,
+                        color: isPositive
+                            ? Colors.green.shade600
+                            : ColorManager.error,
+                      ),
+                    ),
+                    Text(
+                      'GNF',
+                      style: TextStyle(
+                        fontSize: FontSize.s16,
+                        color: ColorManager.darkGrey,
+                      ),
+                    ),
+                    const SizedBox(height: 32),
+
+                    // Détails
+                    _buildSimpleDetailRow('Date', dateStr),
+                    _buildSimpleDetailRow(
+                      'Statut',
+                      _getStatusText(transaction.status),
+                    ),
+                    if (transaction.id != null)
+                      _buildSimpleDetailRow(
+                        'ID Transaction',
+                        transaction.id! as String,
+                      ),
+                    if (transaction.decoderNumber != null)
+                      _buildSimpleDetailRow(
+                        'Décodeur',
+                        transaction.decoderNumber!,
+                      ),
+
+                    const SizedBox(height: 32),
+
+                    // Boutons d'action
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () async {
+                              final message = '''
+Reçu IO REABO
+
+${displayInfo['type']}
+Montant: ${isPositive ? '+' : '-'}$formattedAmount GNF
+Date: $dateStr
+Statut: ${_getStatusText(transaction.status)}
+${transaction.decoderNumber != null ? 'Décodeur: ${transaction.decoderNumber}' : ''}
+
+Merci d'utiliser IO REABO!
+''';
+
+                              // Partager sur WhatsApp
+                              final whatsappUrl =
+                                  'whatsapp://send?text=${Uri.encodeComponent(message)}';
+                              if (await canLaunch(whatsappUrl)) {
+                                await launch(whatsappUrl);
+                              } else {
+                                // Fallback
+                                Share.share(message);
+                              }
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF25D366),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.chat,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            label: Text(
+                              'WhatsApp',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: FontSize.s14,
+                                fontWeight: FontWeightManager.semiBold,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(context);
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: ColorManager.lightGrey,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            icon: Icon(
+                              Icons.close_rounded,
+                              color: ColorManager.darkPrimary,
+                              size: 20,
+                            ),
+                            label: Text(
+                              'Fermer',
+                              style: TextStyle(
+                                color: ColorManager.darkPrimary,
+                                fontSize: FontSize.s14,
+                                fontWeight: FontWeightManager.semiBold,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSimpleDetailRow(String label, String value) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: ColorManager.lightBlue.withValues(alpha: 0.3),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(color: ColorManager.grey, fontSize: FontSize.s14),
+          ),
+          Flexible(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: ColorManager.darkPrimary,
+                fontSize: FontSize.s14,
+                fontWeight: FontWeightManager.semiBold,
+              ),
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showSuccessMessage(String message) {
@@ -342,34 +704,45 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  // Correction de la méthode build dans HomeView :
+
   @override
   Widget build(BuildContext context) {
-    return SessionWrapper(
-        child: Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: ColorManager.lightBlue,
-      drawer: _buildDrawer(),
-      body: RefreshIndicator(
-        onRefresh: _loadTransactions,
-        color: ColorManager.primary,
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: _buildWalletHeader(),
-            ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-                child: _buildServicesSection(),
+    return Consumer<AuthProvider>(
+      builder: (context, authProvider, child) {
+        // Si pas connecté, afficher un indicateur de chargement
+        if (!authProvider.isLogged) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+
+        // Si connecté, afficher la page normale
+        return SessionWrapper(
+          child: Scaffold(
+            key: _scaffoldKey,
+            backgroundColor: ColorManager.lightBlue,
+            drawer: _buildDrawer(),
+            body: RefreshIndicator(
+              onRefresh: _loadTransactions,
+              color: ColorManager.primary,
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(child: _buildWalletHeader()),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+                      child: _buildServicesSection(),
+                    ),
+                  ),
+                  SliverToBoxAdapter(child: _buildTransactionsSection()),
+                ],
               ),
             ),
-            SliverToBoxAdapter(
-              child: _buildTransactionsSection(),
-            ),
-          ],
-        ),
-      ),
-    ));
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildWalletHeader() {
@@ -378,10 +751,7 @@ class _HomeViewState extends State<HomeView> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            ColorManager.primary,
-            ColorManager.darkPrimary,
-          ],
+          colors: [ColorManager.primary, ColorManager.darkPrimary],
         ),
         borderRadius: const BorderRadius.only(
           bottomLeft: Radius.circular(30),
@@ -424,30 +794,44 @@ class _HomeViewState extends State<HomeView> {
                   ),
                   // Mon Crédit Disponible
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: ColorManager.white.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.account_balance_wallet_rounded,
-                          color: ColorManager.white,
-                          size: 16,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Mon Crédit',
-                          style: TextStyle(
+                    child: InkWell(
+                      onTap: _toggleCreditVisibility,
+                      borderRadius: BorderRadius.circular(20),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.account_balance_wallet_rounded,
                             color: ColorManager.white,
-                            fontSize: FontSize.s12,
-                            fontWeight: FontWeightManager.medium,
-                            fontFamily: FontConstants.fontFamily,
+                            size: 16,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 6),
+                          Text(
+                            'Mon Crédit',
+                            style: TextStyle(
+                              color: ColorManager.white,
+                              fontSize: FontSize.s12,
+                              fontWeight: FontWeightManager.medium,
+                              fontFamily: FontConstants.fontFamily,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            _isCreditVisible
+                                ? Icons.visibility_rounded
+                                : Icons.visibility_off_rounded,
+                            color: ColorManager.white,
+                            size: 14,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   Container(
@@ -497,9 +881,10 @@ class _HomeViewState extends State<HomeView> {
 
                                 final creditData = futureSnapshot.data ?? {};
                                 final amount = creditData['amount'] ?? 0.0;
-                                final formattedAmount =
-                                    NumberFormat('#,##0.00', 'fr_FR')
-                                        .format(amount);
+                                final formattedAmount = NumberFormat(
+                                  '#,##0.00',
+                                  'fr_FR',
+                                ).format(amount);
 
                                 return _buildCreditDisplay(formattedAmount);
                               },
@@ -508,8 +893,10 @@ class _HomeViewState extends State<HomeView> {
 
                           final creditData = snapshot.data ?? {};
                           final amount = creditData['amount'] ?? 0.0;
-                          final formattedAmount =
-                              NumberFormat('#,##0.00', 'fr_FR').format(amount);
+                          final formattedAmount = NumberFormat(
+                            '#,##0.00',
+                            'fr_FR',
+                          ).format(amount);
 
                           return _buildCreditDisplay(formattedAmount);
                         },
@@ -525,7 +912,9 @@ class _HomeViewState extends State<HomeView> {
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 6),
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
                           colors: [
@@ -582,48 +971,66 @@ class _HomeViewState extends State<HomeView> {
   }
 
   void _navigateToCreditHistory() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(
-          'Historique des crédits - À venir',
-          style: TextStyle(fontFamily: FontConstants.fontFamily),
-        ),
-        backgroundColor: ColorManager.primary,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const CreditHistoryView()),
     );
   }
 
   Widget _buildCreditDisplay(String formattedAmount) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'GNF ',
-          style: TextStyle(
-            color: ColorManager.white.withValues(alpha: 0.9),
-            fontSize: FontSize.s18,
-            fontWeight: FontWeightManager.medium,
-            fontFamily: FontConstants.fontFamily,
-          ),
-        ),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          child: Text(
-            formattedAmount,
-            key: ValueKey<String>(formattedAmount),
+    return GestureDetector(
+      onTap: _toggleCreditVisibility,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'GNF ',
             style: TextStyle(
-              color: ColorManager.white,
-              fontSize: 28,
-              fontWeight: FontWeightManager.bold,
+              color: ColorManager.white.withValues(alpha: 0.9),
+              fontSize: FontSize.s18,
+              fontWeight: FontWeightManager.medium,
               fontFamily: FontConstants.fontFamily,
-              letterSpacing: -0.5,
             ),
           ),
-        ),
-      ],
+          AnimatedCrossFade(
+            firstChild: Text(
+              formattedAmount,
+              style: TextStyle(
+                color: ColorManager.white,
+                fontSize: 28,
+                fontWeight: FontWeightManager.bold,
+                fontFamily: FontConstants.fontFamily,
+                letterSpacing: -0.5,
+              ),
+            ),
+            secondChild: Row(
+              children: [
+                Text(
+                  '••••••',
+                  style: TextStyle(
+                    color: ColorManager.white,
+                    fontSize: 28,
+                    fontWeight: FontWeightManager.bold,
+                    fontFamily: FontConstants.fontFamily,
+                    letterSpacing: 2,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.visibility_off_rounded,
+                  color: ColorManager.white.withValues(alpha: 0.7),
+                  size: 18,
+                ),
+              ],
+            ),
+            crossFadeState: _isCreditVisible
+                ? CrossFadeState.showFirst
+                : CrossFadeState.showSecond,
+            duration: const Duration(milliseconds: 300),
+          ),
+        ],
+      ),
     );
   }
 
@@ -634,9 +1041,7 @@ class _HomeViewState extends State<HomeView> {
         onTap: () {
           Navigator.push(
             context,
-            MaterialPageRoute(
-              builder: (context) => const DecoderInputView(),
-            ),
+            MaterialPageRoute(builder: (context) => const DecoderInputView()),
           );
         },
         borderRadius: BorderRadius.circular(18),
@@ -647,10 +1052,7 @@ class _HomeViewState extends State<HomeView> {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [
-                ColorManager.secondary,
-                ColorManager.mediumBlue,
-              ],
+              colors: [ColorManager.secondary, ColorManager.mediumBlue],
             ),
             borderRadius: BorderRadius.circular(18),
             boxShadow: [
@@ -734,10 +1136,7 @@ class _HomeViewState extends State<HomeView> {
               child: _buildServiceItem(
                 icon: Icons.add_shopping_cart_rounded,
                 label: 'Commande Kits',
-                gradient: [
-                  ColorManager.secondary,
-                  ColorManager.mediumBlue,
-                ],
+                gradient: [ColorManager.secondary, ColorManager.mediumBlue],
                 onTap: () {
                   print('Commande Kits');
                 },
@@ -748,10 +1147,7 @@ class _HomeViewState extends State<HomeView> {
               child: _buildServiceItem(
                 icon: Icons.location_on_rounded,
                 label: 'Localiser Prestataire',
-                gradient: [
-                  ColorManager.primary,
-                  ColorManager.darkPrimary,
-                ],
+                gradient: [ColorManager.primary, ColorManager.darkPrimary],
                 onTap: () {
                   print('Localiser un Prestataire');
                 },
@@ -762,10 +1158,7 @@ class _HomeViewState extends State<HomeView> {
               child: _buildServiceItem(
                 icon: Icons.group_add_rounded,
                 label: 'Recrutement',
-                gradient: [
-                  ColorManager.mediumBlue,
-                  ColorManager.secondary,
-                ],
+                gradient: [ColorManager.mediumBlue, ColorManager.secondary],
                 onTap: () {
                   print('Recrutement');
                 },
@@ -776,10 +1169,7 @@ class _HomeViewState extends State<HomeView> {
               child: _buildServiceItem(
                 icon: Icons.more_horiz_rounded,
                 label: 'Plus',
-                gradient: [
-                  ColorManager.grey,
-                  ColorManager.darkGrey,
-                ],
+                gradient: [ColorManager.grey, ColorManager.darkGrey],
                 onTap: () {
                   print('Voir plus de services');
                 },
@@ -827,11 +1217,7 @@ class _HomeViewState extends State<HomeView> {
                 ),
                 borderRadius: BorderRadius.circular(14),
               ),
-              child: Icon(
-                icon,
-                color: ColorManager.white,
-                size: 22,
-              ),
+              child: Icon(icon, color: ColorManager.white, size: 22),
             ),
             const SizedBox(height: 6),
             SizedBox(
@@ -900,15 +1286,16 @@ class _HomeViewState extends State<HomeView> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => AllTransactionsView(
-                          allTransactions: _transactions,
-                        ),
+                        builder: (context) =>
+                            AllTransactionsView(allTransactions: _transactions),
                       ),
                     );
                   },
                   style: TextButton.styleFrom(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                   ),
                   child: Text(
                     'Voir tout',
@@ -922,9 +1309,7 @@ class _HomeViewState extends State<HomeView> {
               ],
             ),
           ),
-          Flexible(
-            child: _buildTransactionsList(),
-          ),
+          Flexible(child: _buildTransactionsList()),
         ],
       ),
     );
@@ -935,9 +1320,7 @@ class _HomeViewState extends State<HomeView> {
       return Container(
         padding: const EdgeInsets.symmetric(vertical: 60),
         child: Center(
-          child: CircularProgressIndicator(
-            color: ColorManager.primary,
-          ),
+          child: CircularProgressIndicator(color: ColorManager.primary),
         ),
       );
     }
@@ -1042,130 +1425,187 @@ class _HomeViewState extends State<HomeView> {
     final amount = transaction.amountGnf ?? 0;
     final isPositive = amount >= 0;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: ColorManager.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: ColorManager.lightGrey.withValues(alpha: 0.2),
-          width: 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: ColorManager.grey.withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: displayInfo['gradient'] as List<Color>,
-              ),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(
-              displayInfo['icon'] as IconData,
-              color: ColorManager.white,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
+    return InkWell(
+      onTap: () {
+        // Préparer le message du reçu
+        final formattedAmount =
+            NumberFormat('#,##0', 'fr_FR').format(amount.abs());
+        final dateStr = transaction.transactionDate != null
+            ? DateFormat('dd/MM/yyyy à HH:mm')
+                .format(transaction.transactionDate!)
+            : 'Date inconnue';
+
+        final message = '''
+🧾 REÇU IO REABO
+
+💰 Montant: ${isPositive ? '+' : '-'}$formattedAmount GNF
+📦 Type: ${displayInfo['type']}
+📅 Date: $dateStr
+✅ Statut: ${_getStatusText(transaction.status)}
+${transaction.decoderNumber != null ? '📡 Décodeur: ${transaction.decoderNumber}' : ''}
+
+Merci d'utiliser IO REABO! 🙏
+''';
+        // Afficher les options de partage
+        showModalBottomSheet(
+          context: context,
+          builder: (context) => Container(
+            padding: const EdgeInsets.all(20),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        displayInfo['type'] as String,
-                        style: TextStyle(
-                          color: ColorManager.darkPrimary,
-                          fontSize: FontSize.s14,
-                          fontWeight: FontWeightManager.semiBold,
-                          fontFamily: FontConstants.fontFamily,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (transaction.decoderNumber != null) ...[
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: ColorManager.lightBlue.withValues(alpha: 0.5),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          transaction.decoderNumber!,
-                          style: TextStyle(
-                            color: ColorManager.darkPrimary,
-                            fontSize: FontSize.s10,
-                            fontWeight: FontWeightManager.medium,
-                            fontFamily: FontConstants.fontFamily,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 2),
                 Text(
-                  _getRelativeDate(transaction.transactionDate),
+                  'Partager le reçu',
                   style: TextStyle(
-                    color: ColorManager.grey,
-                    fontSize: FontSize.s12,
-                    fontFamily: FontConstants.fontFamily,
+                    fontSize: FontSize.s18,
+                    fontWeight: FontWeightManager.bold,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(context);
+                    Share.share(message, subject: 'Reçu IO REABO');
+                  },
+                  icon: const Icon(Icons.share),
+                  label: const Text('Partager'),
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 50),
                   ),
                 ),
               ],
             ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                '${isPositive ? '+' : ''}${NumberFormat('#,##0', 'fr_FR').format(amount)} GNF',
-                style: TextStyle(
-                  color:
-                      isPositive ? Colors.green.shade600 : ColorManager.error,
-                  fontSize: FontSize.s14,
-                  fontWeight: FontWeightManager.bold,
-                  fontFamily: FontConstants.fontFamily,
+        );
+      },
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: ColorManager.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: ColorManager.lightGrey.withValues(alpha: 0.2),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: ColorManager.grey.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: displayInfo['gradient'] as List<Color>,
                 ),
+                borderRadius: BorderRadius.circular(12),
               ),
-              const SizedBox(height: 2),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: _getStatusColor(transaction.status)
-                      .withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  _getStatusText(transaction.status),
+              child: Icon(
+                displayInfo['icon'] as IconData,
+                color: ColorManager.white,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          displayInfo['type'] as String,
+                          style: TextStyle(
+                            color: ColorManager.darkPrimary,
+                            fontSize: FontSize.s14,
+                            fontWeight: FontWeightManager.semiBold,
+                            fontFamily: FontConstants.fontFamily,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (transaction.decoderNumber != null) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color:
+                                ColorManager.lightBlue.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            transaction.decoderNumber!,
+                            style: TextStyle(
+                              color: ColorManager.darkPrimary,
+                              fontSize: FontSize.s10,
+                              fontWeight: FontWeightManager.medium,
+                              fontFamily: FontConstants.fontFamily,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _getRelativeDate(transaction.transactionDate),
+                    style: TextStyle(
+                      color: ColorManager.grey,
+                      fontSize: FontSize.s12,
+                      fontFamily: FontConstants.fontFamily,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  '${isPositive ? '+' : ''}${NumberFormat('#,##0', 'fr_FR').format(amount)} GNF',
                   style: TextStyle(
-                    color: _getStatusColor(transaction.status),
-                    fontSize: FontSize.s10,
-                    fontWeight: FontWeightManager.semiBold,
+                    color:
+                        isPositive ? Colors.green.shade600 : ColorManager.error,
+                    fontSize: FontSize.s14,
+                    fontWeight: FontWeightManager.bold,
                     fontFamily: FontConstants.fontFamily,
                   ),
                 ),
-              ),
-            ],
-          ),
-        ],
+                const SizedBox(height: 2),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: _getStatusColor(transaction.status)
+                        .withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _getStatusText(transaction.status),
+                    style: TextStyle(
+                      color: _getStatusColor(transaction.status),
+                      fontSize: FontSize.s10,
+                      fontWeight: FontWeightManager.semiBold,
+                      fontFamily: FontConstants.fontFamily,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1177,15 +1617,16 @@ class _HomeViewState extends State<HomeView> {
         children: [
           Container(
             padding: EdgeInsets.fromLTRB(
-                20, MediaQuery.of(context).padding.top + 20, 20, 20),
+              20,
+              MediaQuery.of(context).padding.top + 20,
+              20,
+              20,
+            ),
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [
-                  ColorManager.primary,
-                  ColorManager.darkPrimary,
-                ],
+                colors: [ColorManager.primary, ColorManager.darkPrimary],
               ),
             ),
             child: Row(
@@ -1195,10 +1636,7 @@ class _HomeViewState extends State<HomeView> {
                   height: 60,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      colors: [
-                        ColorManager.secondary,
-                        ColorManager.mediumBlue,
-                      ],
+                      colors: [ColorManager.secondary, ColorManager.mediumBlue],
                     ),
                     shape: BoxShape.circle,
                     boxShadow: [
@@ -1217,28 +1655,34 @@ class _HomeViewState extends State<HomeView> {
                 ),
                 const SizedBox(width: 16),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Salifou Doukoure',
-                        style: TextStyle(
-                          color: ColorManager.white,
-                          fontSize: FontSize.s18,
-                          fontWeight: FontWeightManager.bold,
-                          fontFamily: FontConstants.fontFamily,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Mon compte',
-                        style: TextStyle(
-                          color: ColorManager.white.withValues(alpha: 0.8),
-                          fontSize: FontSize.s14,
-                          fontFamily: FontConstants.fontFamily,
-                        ),
-                      ),
-                    ],
+                  child: Consumer<UserProvider>(
+                    builder: (context, userProvider, child) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            userProvider.fullName.isEmpty
+                                ? 'Mon compte'
+                                : userProvider.fullName,
+                            style: TextStyle(
+                              color: ColorManager.white,
+                              fontSize: FontSize.s18,
+                              fontWeight: FontWeightManager.bold,
+                              fontFamily: FontConstants.fontFamily,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Mon compte',
+                            style: TextStyle(
+                              color: ColorManager.white.withValues(alpha: 0.8),
+                              fontSize: FontSize.s14,
+                              fontFamily: FontConstants.fontFamily,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 Container(
@@ -1268,11 +1712,12 @@ class _HomeViewState extends State<HomeView> {
                 children: [
                   // Session Mobile avec indicateur
                   _buildSessionMobileItem(),
-
                   // Biométrie avec switch
                   Container(
-                    margin:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    margin: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: ColorManager.white,
                       borderRadius: BorderRadius.circular(12),
@@ -1285,8 +1730,9 @@ class _HomeViewState extends State<HomeView> {
                       ],
                     ),
                     child: ListTile(
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 16),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                      ),
                       leading: Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
@@ -1329,8 +1775,9 @@ class _HomeViewState extends State<HomeView> {
                               activeTrackColor: ColorManager.mediumBlue
                                   .withValues(alpha: 0.5),
                               inactiveThumbColor: ColorManager.grey,
-                              inactiveTrackColor:
-                                  ColorManager.grey.withValues(alpha: 0.3),
+                              inactiveTrackColor: ColorManager.grey.withValues(
+                                alpha: 0.3,
+                              ),
                             ),
                     ),
                   ),
@@ -1362,7 +1809,9 @@ class _HomeViewState extends State<HomeView> {
                   Container(
                     height: 1,
                     margin: const EdgeInsets.symmetric(
-                        vertical: 16, horizontal: 20),
+                      vertical: 16,
+                      horizontal: 20,
+                    ),
                     color: ColorManager.grey.withValues(alpha: 0.2),
                   ),
 
@@ -1458,7 +1907,7 @@ class _HomeViewState extends State<HomeView> {
             String? subtitle;
             List<Color> gradientColors = [
               ColorManager.grey,
-              ColorManager.darkGrey
+              ColorManager.darkGrey,
             ];
 
             if (hasSession && sessionInfo!['active'] == true) {
@@ -1472,7 +1921,7 @@ class _HomeViewState extends State<HomeView> {
                 statusText = 'Active';
                 gradientColors = [
                   ColorManager.secondary,
-                  ColorManager.mediumBlue
+                  ColorManager.mediumBlue,
                 ];
               }
               subtitle = '$daysRemaining jours restants';
@@ -1496,9 +1945,7 @@ class _HomeViewState extends State<HomeView> {
                 leading: Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: gradientColors,
-                    ),
+                    gradient: LinearGradient(colors: gradientColors),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Stack(
@@ -1548,8 +1995,10 @@ class _HomeViewState extends State<HomeView> {
                       )
                     : null,
                 trailing: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: gradientColors
@@ -1607,11 +2056,7 @@ class _HomeViewState extends State<HomeView> {
             color: iconColor.withValues(alpha: 0.1),
             borderRadius: BorderRadius.circular(10),
           ),
-          child: Icon(
-            icon,
-            color: iconColor,
-            size: 24,
-          ),
+          child: Icon(icon, color: iconColor, size: 24),
         ),
         title: Text(
           title,
@@ -1639,7 +2084,8 @@ class _HomeViewState extends State<HomeView> {
                   backgroundColor: ColorManager.primary,
                   behavior: SnackBarBehavior.floating,
                   shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
                 ),
               );
             },
@@ -1722,8 +2168,9 @@ class _HomeViewState extends State<HomeView> {
                             borderRadius: BorderRadius.circular(16),
                             boxShadow: [
                               BoxShadow(
-                                color:
-                                    ColorManager.black.withValues(alpha: 0.1),
+                                color: ColorManager.black.withValues(
+                                  alpha: 0.1,
+                                ),
                                 blurRadius: 20,
                                 offset: const Offset(0, 10),
                               ),
@@ -1739,7 +2186,7 @@ class _HomeViewState extends State<HomeView> {
                               ),
                               const SizedBox(height: 16),
                               Text(
-                                'Déconnexion en cours...',
+                                'Déconnexion en cours',
                                 style: TextStyle(
                                   color: ColorManager.darkPrimary,
                                   fontSize: FontSize.s15,
@@ -1754,8 +2201,10 @@ class _HomeViewState extends State<HomeView> {
                     },
                   );
 
-                  final authProvider =
-                      Provider.of<AuthProvider>(context, listen: false);
+                  final authProvider = Provider.of<AuthProvider>(
+                    context,
+                    listen: false,
+                  );
                   await authProvider.signout();
 
                   if (mounted) {
@@ -1799,8 +2248,10 @@ class _HomeViewState extends State<HomeView> {
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: ColorManager.error,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 10,
+                ),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
@@ -1834,8 +2285,9 @@ class _HomeViewState extends State<HomeView> {
       showDialog(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: Row(
             children: [
               Container(
@@ -1943,7 +2395,7 @@ class _HomeViewState extends State<HomeView> {
                   color: ColorManager.darkPrimary,
                 ),
               ),
-            )
+            ),
           ],
         ),
         content: Column(
@@ -1962,13 +2414,17 @@ class _HomeViewState extends State<HomeView> {
                     ],
                   ),
                   borderRadius: BorderRadius.circular(12),
-                  border:
-                      Border.all(color: Colors.orange.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: Colors.orange.withValues(alpha: 0.3),
+                  ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.warning_rounded,
-                        color: Colors.orange, size: 20),
+                    const Icon(
+                      Icons.warning_rounded,
+                      color: Colors.orange,
+                      size: 20,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -2005,8 +2461,11 @@ class _HomeViewState extends State<HomeView> {
                   ),
                   const Row(
                     children: [
-                      Icon(Icons.check_circle_rounded,
-                          color: Colors.green, size: 16),
+                      Icon(
+                        Icons.check_circle_rounded,
+                        color: Colors.green,
+                        size: 16,
+                      ),
                       SizedBox(width: 4),
                       Text(
                         'Active',
@@ -2110,8 +2569,11 @@ class _HomeViewState extends State<HomeView> {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.info_outline_rounded,
-                          color: ColorManager.primary, size: 18),
+                      Icon(
+                        Icons.info_outline_rounded,
+                        color: ColorManager.primary,
+                        size: 18,
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         'Avantages de la session',

@@ -8,8 +8,8 @@ import 'package:io_reabo/providers/auth_provider.dart';
 import 'package:io_reabo/providers/sms_auth_provider.dart';
 
 class UserProvider with ChangeNotifier {
-  final String hostName = '10.0.2.2:8080';
-  //final String hostName = '79.137.36.125:8089';
+  //final String hostName = '10.0.2.2:8080';
+  final String hostName = '79.137.36.125:8089';
   final FlutterSecureStorage storage = const FlutterSecureStorage();
 
   User? _currentUser;
